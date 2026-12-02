@@ -129,6 +129,26 @@ struct SpeechChunkerTests {
         [Float](repeating: 0, count: Int(seconds * SpeechChunker.sampleRate))
     }
 
+    /// Sprachähnliches Signal: Silben von 250 ms mit kurzen Lücken dazwischen.
+    private func speech(_ seconds: Double, amplitude: Float = 0.2) -> [Float] {
+        var samples: [Float] = []
+        while Double(samples.count) / SpeechChunker.sampleRate < seconds {
+            samples += tone(0.25, amplitude: amplitude)
+            samples += silence(0.06)
+        }
+        return samples
+    }
+
+    /// Einzelne Klicks (wie Tastatur), je 15 ms laut.
+    private func clicks(_ seconds: Double) -> [Float] {
+        var samples: [Float] = []
+        while Double(samples.count) / SpeechChunker.sampleRate < seconds {
+            samples += tone(0.015, amplitude: 0.3)
+            samples += silence(0.2)
+        }
+        return samples
+    }
+
     @Test func testCutsAtPauseAndKeepsTimeline() {
         var chunker = SpeechChunker(source: .system)
         var chunks: [SpeechChunk] = []
@@ -151,9 +171,75 @@ struct SpeechChunkerTests {
 
     @Test func testMaxDurationSplitsLongSpeech() {
         var chunker = SpeechChunker(source: .system)
-        let chunks = chunker.append(tone(60))
+        let chunks = chunker.append(speech(60))
         #expect(chunks.count >= 2)
         #expect(chunks.allSatisfy { $0.duration <= 25.1 })
+    }
+
+    @Test func testIgnoresKeyboardClicks() {
+        var chunker = SpeechChunker(source: .microphone, configuration: .live)
+        var chunks = chunker.append(silence(1))
+        chunks += chunker.append(clicks(10))
+        chunks += chunker.append(silence(1))
+        if let last = chunker.flush() { chunks.append(last) }
+        #expect(chunks.isEmpty)
+    }
+
+    @Test func testSteadyNoiseIsNotSpeech() {
+        // Gleichmäßiges Rauschen, das von Anfang an über der Schwelle liegt (z. B. hochgeregeltes Mikro).
+        var chunker = SpeechChunker(source: .microphone, configuration: .live)
+        var generator = SystemRandomNumberGenerator()
+        let noise = (0..<Int(60 * SpeechChunker.sampleRate)).map { _ in Float.random(in: -0.03...0.03, using: &generator) }
+        let chunks = chunker.append(noise)
+        // Am Anfang darf die VAD kurz getäuscht werden, danach muss Ruhe sein.
+        #expect(chunks.filter { $0.startTime > 30 }.isEmpty)
+    }
+
+    @Test func testChunksReportVoicedSeconds() {
+        var chunker = SpeechChunker(source: .system)
+        var chunks = chunker.append(silence(1))
+        chunks += chunker.append(speech(3))
+        chunks += chunker.append(silence(1))
+        #expect(chunks.count == 1)
+        #expect(chunks[0].voicedSeconds > 2)
+    }
+}
+
+struct HallucinationFilterTests {
+    private func evidence(noSpeech: Float = 0.3, logprob: Float = -0.6, voiced: Double = 0.3, only: Bool = true) -> HallucinationFilter.Evidence {
+        HallucinationFilter.Evidence(noSpeechProb: noSpeech, avgLogprob: logprob, compressionRatio: 1.2,
+                                     voicedSeconds: voiced, isOnlySegment: only)
+    }
+
+    @Test func testDropsVielenDankOnSilence() {
+        #expect(HallucinationFilter.shouldDrop("Vielen Dank.", evidence: evidence()))
+        #expect(HallucinationFilter.shouldDrop(" Vielen Dank! ", evidence: evidence()))
+        #expect(HallucinationFilter.shouldDrop("Vielen Dank. Vielen Dank.", evidence: evidence()))
+        #expect(HallucinationFilter.shouldDrop("Danke schön.", evidence: evidence()))
+        #expect(HallucinationFilter.shouldDrop("Thank you.", evidence: evidence()))
+    }
+
+    @Test func testKeepsClearlySpokenThanks() {
+        let clear = evidence(noSpeech: 0.02, logprob: -0.2, voiced: 0.9)
+        #expect(!HallucinationFilter.shouldDrop("Vielen Dank.", evidence: clear))
+        // Floskel neben anderem Text im selben Abschnitt ist echte Sprache.
+        #expect(!HallucinationFilter.shouldDrop("Vielen Dank.", evidence: evidence(only: false)))
+    }
+
+    @Test func testKeepsNormalSentences() {
+        #expect(!HallucinationFilter.shouldDrop("Vielen Dank für die Unterlagen, ich schaue sie mir an.", evidence: evidence()))
+        #expect(!HallucinationFilter.shouldDrop("Ja.", evidence: evidence()))
+    }
+
+    @Test func testAlwaysDropsSubtitleCredits() {
+        let clear = evidence(noSpeech: 0.01, logprob: -0.1, voiced: 3)
+        #expect(HallucinationFilter.shouldDrop("Untertitel im Auftrag des ZDF, 2021", evidence: clear))
+        #expect(HallucinationFilter.shouldDrop("...", evidence: clear))
+    }
+
+    @Test func testDropsWhenWhisperHearsNoSpeech() {
+        #expect(HallucinationFilter.shouldDrop("Und dann gehen wir weiter.", evidence: evidence(noSpeech: 0.9, logprob: -0.3)))
+        #expect(HallucinationFilter.shouldDrop("Und dann gehen wir weiter.", evidence: evidence(noSpeech: 0.6, logprob: -0.9)))
     }
 }
 
