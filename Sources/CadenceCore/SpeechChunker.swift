@@ -182,7 +182,8 @@ public struct SpeechChunker: Sendable {
             frames = 0
             voicedFrames = 0
             sustainedFrames = 0
-            currentRun = 0
+            // `currentRun` bleibt: Ein lautes Stück läuft über die Abschnittsgrenze weiter
+            // (wichtig, um Dauergeräusch zu erkennen, auch wenn nach maxChunkDuration geschnitten wird).
             trailingSilentFrames = 0
             hasSpeech = false
         }
