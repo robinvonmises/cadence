@@ -6,6 +6,9 @@ public struct SpeechChunk: Sendable {
     /// Startzeit in Sekunden seit Aufnahmebeginn.
     public var startTime: Double
     public var samples: [Float]
+    /// Sekunden mit anhaltendem Sprachpegel (Silben, keine einzelnen Klicks). Hilft, Halluzinationen
+    /// bei Stille oder Geräuschen zu erkennen.
+    public var voicedSeconds: Double = 0
 
     public var duration: Double { Double(samples.count) / SpeechChunker.sampleRate }
 }
@@ -15,6 +18,12 @@ public struct SpeechChunk: Sendable {
 /// Einfache, robuste Energie-VAD: Ein Abschnitt wird abgeschlossen, sobald nach Sprache eine
 /// kurze Pause kommt (natürliche Satzgrenze) oder eine Maximallänge erreicht ist. Reine Stille
 /// wird verworfen, damit Whisper keine Fantasietexte („Vielen Dank fürs Zuschauen“) erzeugt.
+///
+/// Kurze Geräusche (Tastatur, Mausklick, Räuspern) überschreiten zwar kurz den Pegel, sind aber
+/// keine Sprache. Deshalb zählen nur Fenster, die zu einem zusammenhängenden lauten Stück von
+/// mindestens `minVoicedRun` gehören – Silben sind länger als ein Klick. Gleichmäßiges Rauschen
+/// knapp über der Schwelle (Lüfter, Automatik-Pegel des Mikros) hebt das Grundrauschen langsam an,
+/// damit es nicht dauerhaft als Sprache gilt.
 public struct SpeechChunker: Sendable {
     public static let sampleRate: Double = 16_000
 
@@ -31,6 +40,10 @@ public struct SpeechChunker: Sendable {
         public var minThreshold: Float = 0.004
         /// Faktor über dem geschätzten Grundrauschen.
         public var noiseFactor: Float = 3.0
+        /// Kürzestes zusammenhängendes lautes Stück, das als Sprache zählt (Klicks sind kürzer).
+        public var minVoicedRun: Double = 0.12
+        /// So viel anhaltende Sprache muss ein Abschnitt mindestens enthalten.
+        public var minVoicedSeconds: Double = 0.3
 
         public init() {}
 
@@ -53,6 +66,9 @@ public struct SpeechChunker: Sendable {
     private var totalSamples: Int = 0
     private var pending: [Float] = []
     private var voicedFrames = 0
+    /// Fenster, die zu einem ausreichend langen lauten Stück gehören.
+    private var sustainedFrames = 0
+    private var currentRun = 0
     private var frames = 0
     private var trailingSilentFrames = 0
     private var hasSpeech = false
@@ -104,13 +120,35 @@ public struct SpeechChunker: Sendable {
         lastLevel = level
         let threshold = max(configuration.minThreshold, noiseFloor * configuration.noiseFactor)
         let voiced = level > threshold
+        let minRun = max(1, Int((configuration.minVoicedRun / configuration.frameDuration).rounded()))
         if voiced {
             voicedFrames += 1
-            trailingSilentFrames = 0
-            hasSpeech = true
+            currentRun += 1
+            if currentRun == minRun {
+                // Das laute Stück ist lang genug: alle seine Fenster zählen als Sprache.
+                sustainedFrames += minRun
+                trailingSilentFrames = 0
+                hasSpeech = true
+            } else if currentRun > minRun {
+                sustainedFrames += 1
+                trailingSilentFrames = 0
+            } else {
+                // Noch zu kurz, um Sprache zu sein (vielleicht nur ein Klick).
+                trailingSilentFrames += 1
+            }
+            if Double(currentRun) * configuration.frameDuration > 10 {
+                // Zehn Sekunden ohne die kleinste Pause: Das ist kein Sprechen, sondern ein Dauergeräusch
+                // (Lüfter, Brummen, hochgeregeltes Mikro). Grundrauschen zügig nachziehen.
+                noiseFloor = noiseFloor * 0.99 + level * 0.01
+            } else if level < noiseFloor * configuration.noiseFactor * 2 {
+                // Knapp über der Schwelle: Könnte gleichmäßiges Rauschen sein. Grundrauschen ganz langsam
+                // anheben; echte Sprache ist lauter und hat Pausen, in denen es wieder sinkt.
+                noiseFloor = noiseFloor * 0.999 + level * 0.001
+            }
         } else {
+            currentRun = 0
             trailingSilentFrames += 1
-            // Grundrauschen langsam an ruhige Fenster anpassen.
+            // Grundrauschen an ruhige Fenster anpassen.
             noiseFloor = noiseFloor * 0.98 + level * 0.02
         }
 
@@ -126,6 +164,7 @@ public struct SpeechChunker: Sendable {
                 bufferStartSample += drop
                 frames = 0
                 voicedFrames = 0
+                sustainedFrames = 0
             }
             return nil
         }
@@ -142,6 +181,9 @@ public struct SpeechChunker: Sendable {
             buffer.removeAll(keepingCapacity: true)
             frames = 0
             voicedFrames = 0
+            sustainedFrames = 0
+            // `currentRun` bleibt: Ein lautes Stück läuft über die Abschnittsgrenze weiter
+            // (wichtig, um Dauergeräusch zu erkennen, auch wenn nach maxChunkDuration geschnitten wird).
             trailingSilentFrames = 0
             hasSpeech = false
         }
@@ -149,10 +191,13 @@ public struct SpeechChunker: Sendable {
         let ratio = frames > 0 ? Double(voicedFrames) / Double(frames) : 0
         guard ratio >= configuration.minVoicedRatio else { return nil }
         guard Double(buffer.count) / Self.sampleRate >= 0.5 else { return nil }
+        let voicedSeconds = Double(sustainedFrames) * configuration.frameDuration
+        guard voicedSeconds >= configuration.minVoicedSeconds else { return nil }
         return SpeechChunk(
             source: source,
             startTime: Double(bufferStartSample) / Self.sampleRate,
-            samples: buffer
+            samples: buffer,
+            voicedSeconds: voicedSeconds
         )
     }
 

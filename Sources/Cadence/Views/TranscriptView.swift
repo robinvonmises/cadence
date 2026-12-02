@@ -8,6 +8,8 @@ struct TranscriptView: View {
     var filter: String = ""
     var onSeek: ((Double) -> Void)?
     var playingTime: Double?
+    /// Unter nicht zugeordneten Beiträgen „Wer war das?“ mit Namen zum Anklicken zeigen.
+    var askWhoSpoke: Bool = true
     /// Schnellzuordnung „Wer war das?“ – (Wortbeitrag, Person, ist der neueste Beitrag).
     /// Ohne eigene Aktion werden die Sätze des Beitrags direkt zugeordnet.
     var onAssignTurn: ((Turn, UUID, Bool) -> Void)?
@@ -89,6 +91,7 @@ struct TranscriptView: View {
                                 turn: turn,
                                 playingTime: playingTime,
                                 onSeek: onSeek,
+                                askWhoSpoke: askWhoSpoke,
                                 onEdit: { editing = $0 },
                                 onQuickAssign: { personID in assign(turn, to: personID, isLatest: turn.id == latestTurnID) }
                             )
@@ -161,6 +164,7 @@ private struct TurnView: View {
     let turn: TranscriptView.Turn
     let playingTime: Double?
     let onSeek: ((Double) -> Void)?
+    let askWhoSpoke: Bool
     let onEdit: (TranscriptSegment) -> Void
     let onQuickAssign: (UUID) -> Void
 
@@ -182,7 +186,7 @@ private struct TurnView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
                 .background(bubbleBackground, in: BubbleShape(isOwner: turn.isOwner))
-                if unassigned { quickAssign }
+                if unassigned && askWhoSpoke { quickAssign }
             }
 
             if turn.isOwner { avatar } else { Spacer(minLength: 80) }
@@ -244,7 +248,7 @@ private struct TurnView: View {
             if let party = session.party(of: session.person(turn.personID)) {
                 Text(party.name).font(.caption2).foregroundStyle(party.color.color)
             }
-            if unassigned {
+            if unassigned && askWhoSpoke {
                 Text("Wer war das?").font(.caption2).foregroundStyle(.orange)
             }
             Button(TimeFormat.clock(turn.start)) { onSeek?(turn.start) }

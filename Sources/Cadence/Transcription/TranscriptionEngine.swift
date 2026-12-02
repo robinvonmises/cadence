@@ -111,15 +111,27 @@ actor TranscriptionEngine {
             withoutTimestamps: false,
             wordTimestamps: false,
             suppressBlank: true,
+            compressionRatioThreshold: 2.4,
+            logProbThreshold: -1.0,
             noSpeechThreshold: 0.6
         )
         do {
             let results = try await whisper.transcribe(audioArray: chunk.samples, decodeOptions: options)
             var segments: [TranscriptSegment] = []
+            let recognized = results.flatMap(\.segments).filter { !Self.clean($0.text).isEmpty }
             for result in results {
                 for segment in result.segments {
                     let text = Self.clean(segment.text)
-                    guard !text.isEmpty, !Self.isHallucination(text), segment.noSpeechProb < 0.8 else { continue }
+                    guard !text.isEmpty else { continue }
+                    // Whisper erfindet bei Stille oder Geräuschen gern „Vielen Dank.“ und Ähnliches.
+                    let evidence = HallucinationFilter.Evidence(
+                        noSpeechProb: segment.noSpeechProb,
+                        avgLogprob: segment.avgLogprob,
+                        compressionRatio: segment.compressionRatio,
+                        voicedSeconds: chunk.voicedSeconds,
+                        isOnlySegment: recognized.count <= 1
+                    )
+                    guard !HallucinationFilter.shouldDrop(text, evidence: evidence) else { continue }
                     let start = chunk.startTime + Double(segment.start)
                     let end = min(chunk.startTime + Double(segment.end), chunk.startTime + chunk.duration)
                     segments.append(TranscriptSegment(source: chunk.source, start: start, end: max(end, start + 0.2), text: text))
@@ -158,16 +170,6 @@ actor TranscriptionEngine {
     static func clean(_ text: String) -> String {
         text.replacingOccurrences(of: "<\\|[^|]*\\|>", with: "", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    /// Typische Whisper-Halluzinationen bei Stille oder Musik.
-    static func isHallucination(_ text: String) -> Bool {
-        let lower = text.lowercased()
-        let patterns = [
-            "untertitel im auftrag", "untertitel der amara", "vielen dank fürs zuschauen",
-            "thank you for watching", "copyright", "swr 20", "zdf 20", "[musik]", "(musik)", "*musik*"
-        ]
-        return patterns.contains { lower.contains($0) } || lower.allSatisfy { !$0.isLetter }
     }
 }
 

@@ -7,6 +7,8 @@ struct SpeakerDock: View {
     @EnvironmentObject private var store: SessionStore
     @EnvironmentObject private var voices: VoiceProfileStore
     @Binding var session: Session
+    /// „Wer spricht gerade?“ anzeigen. Aus, wenn Sprecher erst nach dem Gespräch zugeordnet werden.
+    var showsSpeakers = true
     @State private var typedName = ""
     @State private var partyID: UUID?
     @State private var note = ""
@@ -28,6 +30,37 @@ struct SpeakerDock: View {
     }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if showsSpeakers {
+                speakerRow
+            } else {
+                Label("Sprecher ordnest du nach dem Gespräch per Hörprobe zu – konzentrier dich aufs Meeting.",
+                      systemImage: "person.wave.2")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            HStack(spacing: 8) {
+                MarkerButton(kind: .highlight, shortcut: "M") { recorder.addMarker(.highlight) }
+                MarkerButton(kind: .todo, shortcut: "A") { recorder.addMarker(.todo) }
+                MarkerButton(kind: .decision, shortcut: "E") { recorder.addMarker(.decision) }
+                TextField("Notiz mit Zeitstempel + ⏎", text: $note)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit {
+                        let text = note.trimmingCharacters(in: .whitespaces)
+                        guard !text.isEmpty else { return }
+                        recorder.addMarker(.note, text: text)
+                        note = ""
+                    }
+            }
+        }
+        .padding(16)
+        .background(.bar)
+        .onAppear { if partyID == nil { partyID = session.parties.dropFirst().first?.id ?? session.parties.first?.id } }
+        .onChange(of: recorder.focusSpeakerFieldRequest) { _, _ in nameFocused = true }
+    }
+
+    private var speakerRow: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 6) {
                 Text("Wer spricht gerade?").sectionTitle()
@@ -55,25 +88,7 @@ struct SpeakerDock: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 8)
             }
-
-            HStack(spacing: 8) {
-                MarkerButton(kind: .highlight, shortcut: "M") { recorder.addMarker(.highlight) }
-                MarkerButton(kind: .todo, shortcut: "A") { recorder.addMarker(.todo) }
-                MarkerButton(kind: .decision, shortcut: "E") { recorder.addMarker(.decision) }
-                TextField("Notiz mit Zeitstempel + ⏎", text: $note)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit {
-                        let text = note.trimmingCharacters(in: .whitespaces)
-                        guard !text.isEmpty else { return }
-                        recorder.addMarker(.note, text: text)
-                        note = ""
-                    }
-            }
         }
-        .padding(16)
-        .background(.bar)
-        .onAppear { if partyID == nil { partyID = session.parties.dropFirst().first?.id ?? session.parties.first?.id } }
-        .onChange(of: recorder.focusSpeakerFieldRequest) { _, _ in nameFocused = true }
     }
 
     private var newPersonField: some View {
