@@ -65,6 +65,7 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.liveDiarization) private var liveDiarization = true
     @AppStorage(SettingsKey.autoSummary) private var autoSummary = true
     @AppStorage(SettingsKey.finalPass) private var finalPass = true
+    @AppStorage(SettingsKey.assignSpeakersAfterwards) private var assignSpeakersAfterwards = true
     @State private var interfaceLanguage = InterfaceLanguage.current
     @State private var languageChanged = false
 
@@ -133,6 +134,13 @@ struct SettingsView: View {
                 Toggle("Stimmen automatisch trennen (Diarization)", isOn: $runDiarization)
                 Toggle("Stimmen schon während des Gesprächs erkennen", isOn: $liveDiarization)
                     .disabled(!runDiarization)
+                Toggle("Sprecher erst nach dem Gespräch zuordnen (per Hörprobe)", isOn: $assignSpeakersAfterwards)
+                    .disabled(!runDiarization)
+                if assignSpeakersAfterwards && runDiarization {
+                    Text("Während der Aufnahme fragt Cadence nicht „Wer war das?“. Danach hörst du pro Stimme kurz rein und gibst einen Namen – bekannte Stimmen erkennt Cadence von selbst.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 Toggle("Nach dem Gespräch das ganze Transkript sauber neu erstellen", isOn: $finalPass)
                 Toggle("Nach dem Gespräch automatisch zusammenfassen", isOn: $autoSummary)
                 if let reason = Summarizer.unavailableReason {

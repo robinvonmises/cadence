@@ -205,6 +205,37 @@ struct SpeechChunkerTests {
     }
 }
 
+struct VoiceAssignmentTests {
+    private func session() -> Session {
+        var session = Session.new(title: "Test", ownerName: "Wayne")
+        for i in 0..<12 {
+            var segment = TranscriptSegment(source: .system, start: Double(i * 10), end: Double(i * 10) + Double(1 + i % 4), text: "Satz \(i)")
+            segment.clusterID = i % 2
+            session.segments.append(segment)
+        }
+        return session
+    }
+
+    @Test func testSamplesAreSpreadAndPreferLongSentences() {
+        let samples = session().voiceSamples(forCluster: 0)
+        #expect(samples.count == 3)
+        #expect(samples.map(\.start) == samples.map(\.start).sorted())
+        #expect(samples.allSatisfy { $0.clusterID == 0 })
+        // Erster und letzter Teil des Gesprächs sind vertreten.
+        #expect(samples.first!.start < 40)
+        #expect(samples.last!.start > 70)
+    }
+
+    @Test func testUnassignedClustersShrinkWhenAssigned() {
+        var session = session()
+        #expect(session.unassignedClusterIDs == [0, 1])
+        let anna = session.addPerson(named: "Anna", partyID: session.parties[1].id)
+        session.assign(cluster: 1, to: anna.id)
+        #expect(session.unassignedClusterIDs == [0])
+        #expect(session.segments.filter { $0.clusterID == 1 }.allSatisfy { $0.personID == anna.id })
+    }
+}
+
 struct HallucinationFilterTests {
     private func evidence(noSpeech: Float = 0.3, logprob: Float = -0.6, voiced: Double = 0.3, only: Bool = true) -> HallucinationFilter.Evidence {
         HallucinationFilter.Evidence(noSpeechProb: noSpeech, avgLogprob: logprob, compressionRatio: 1.2,

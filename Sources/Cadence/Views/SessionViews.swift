@@ -8,6 +8,11 @@ import UniformTypeIdentifiers
 struct LiveSessionView: View {
     @EnvironmentObject private var recorder: RecordingController
     @State private var showInspector = true
+    @AppStorage(SettingsKey.assignSpeakersAfterwards) private var assignSpeakersAfterwards = true
+    @AppStorage(SettingsKey.runDiarization) private var runDiarization = true
+
+    /// Ohne Sprechertrennung gibt es nachher keine Stimmen zum Zuordnen – dann live wie bisher.
+    private var assignLater: Bool { assignSpeakersAfterwards && runDiarization }
 
     private var sessionBinding: Binding<Session> {
         Binding(
@@ -28,12 +33,12 @@ struct LiveSessionView: View {
                     .padding(.bottom, 8)
             }
             Divider()
-            TranscriptView(session: sessionBinding, isLive: true, onAssignTurn: { turn, personID, isLatest in
+            TranscriptView(session: sessionBinding, isLive: true, askWhoSpoke: !assignLater, onAssignTurn: { turn, personID, isLatest in
                 recorder.assignTurn(segmentIDs: turn.segments.map(\.id), start: turn.start, to: personID, isLatest: isLatest)
             })
             if recorder.isRecording {
                 Divider()
-                SpeakerDock(session: sessionBinding)
+                SpeakerDock(session: sessionBinding, showsSpeakers: !assignLater)
             }
         }
         .sidePanel(isPresented: $showInspector) {
@@ -233,6 +238,7 @@ struct CopyMenu: View {
 struct SavedSessionView: View {
     @EnvironmentObject private var store: SessionStore
     @EnvironmentObject private var recorder: RecordingController
+    @EnvironmentObject private var voices: VoiceProfileStore
     let entry: SessionStore.Entry
 
     @State private var draft: Session
@@ -240,6 +246,7 @@ struct SavedSessionView: View {
     @StateObject private var player = AudioPlayer()
     @State private var exportError: String?
     @State private var showInspector = true
+    @State private var showVoiceAssignment = false
 
     init(entry: SessionStore.Entry) {
         self.entry = entry
@@ -272,6 +279,13 @@ struct SavedSessionView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(recorder.isBusy)
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 10)
+            }
+            if reprocessStatus == nil, !draft.unassignedClusterIDs.isEmpty {
+                VoiceAssignmentPrompt(unassigned: draft.unassignedClusterIDs.count, total: draft.clusterIDs.count) {
+                    showVoiceAssignment = true
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, 10)
@@ -333,6 +347,10 @@ struct SavedSessionView: View {
                     Label("Seitenleiste", systemImage: "sidebar.right")
                 }
             }
+        }
+        .sheet(isPresented: $showVoiceAssignment) {
+            VoiceAssignmentSheet(session: $draft, player: player)
+                .environmentObject(voices)
         }
         .searchable(text: $search, prompt: "Im Transkript suchen")
         .onAppear { player.load(store.audioURL(draft.audio.combined ?? draft.audio.system, in: draft)) }

@@ -22,6 +22,8 @@ enum SettingsKey {
     static let finalPass = "finalPass"
     /// UID des Eingangsgeräts; leer = Systemstandard.
     static let microphoneDevice = "microphoneDevice"
+    /// Sprecher erst nach dem Gespräch per Hörprobe zuordnen; während der Aufnahme keine Rückfragen.
+    static let assignSpeakersAfterwards = "assignSpeakersAfterwards"
 }
 
 enum Defaults {
@@ -52,7 +54,8 @@ enum Defaults {
             SettingsKey.consentMessage: consentMessage,
             SettingsKey.voiceRecognition: true,
             SettingsKey.autoSummary: true,
-            SettingsKey.liveDiarization: true
+            SettingsKey.liveDiarization: true,
+            SettingsKey.assignSpeakersAfterwards: true
         ])
     }
 }

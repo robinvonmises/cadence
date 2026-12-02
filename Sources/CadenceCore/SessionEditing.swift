@@ -187,3 +187,40 @@ public enum SentenceMerger {
         return ".!?…".contains(last)
     }
 }
+
+// MARK: - Stimmen nach dem Gespräch zuordnen
+
+public extension Session {
+    /// Stimmen aus der Sprechertrennung, denen noch keine Person zugeordnet ist.
+    var unassignedClusterIDs: [Int] {
+        clusterIDs.filter { cluster in
+            guard let person = clusterAssignments[cluster] else { return true }
+            return self.person(person) == nil
+        }
+    }
+
+    /// Redezeit einer Stimme in Sekunden.
+    func speakingTime(ofCluster cluster: Int) -> Double {
+        segments.filter { $0.clusterID == cluster }.reduce(0) { $0 + $1.duration }
+    }
+
+    /// Kurze Hörproben einer Stimme: bevorzugt längere Sätze (gut erkennbar), über das ganze
+    /// Gespräch verteilt (falls sich die Trennung an einer Stelle geirrt hat), zeitlich sortiert.
+    func voiceSamples(forCluster cluster: Int, count: Int = 3) -> [TranscriptSegment] {
+        let candidates = segments.filter { $0.clusterID == cluster && $0.manualPersonID == nil }
+            .sorted { $0.start < $1.start }
+        guard candidates.count > count else { return candidates }
+        // In `count` gleich große Zeitabschnitte teilen und aus jedem den längsten Satz nehmen.
+        var picks: [TranscriptSegment] = []
+        let size = Double(candidates.count) / Double(count)
+        for part in 0..<count {
+            let lower = Int((Double(part) * size).rounded(.down))
+            let upper = min(candidates.count, Int((Double(part + 1) * size).rounded(.down)))
+            guard lower < upper else { continue }
+            if let best = candidates[lower..<upper].max(by: { $0.duration < $1.duration }) {
+                picks.append(best)
+            }
+        }
+        return picks
+    }
+}
